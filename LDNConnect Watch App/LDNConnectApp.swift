@@ -9,9 +9,12 @@ import SwiftUI
 
 @main
 struct LDNConnect_Watch_AppApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
+    @StateObject private var locationManager = LocationManager()
+
+        var body: some Scene {
+            WindowGroup {
+                ContentView()
+                    .environmentObject(locationManager)
+            }
         }
-    }
 }
