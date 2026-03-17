@@ -107,6 +107,20 @@ struct Stop: Identifiable, Codable {
     }
 }
 
+extension Stop {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        commonName = try container.decode(String.self, forKey: .commonName)
+        distance = (try? container.decode(Double.self, forKey: .distance)) ?? 0
+        lat = try container.decode(Double.self, forKey: .lat)
+        lon = try container.decode(Double.self, forKey: .lon)
+        stopLetter = try container.decodeIfPresent(String.self, forKey: .stopLetter)
+        towards = try container.decodeIfPresent(String.self, forKey: .towards)
+        lines = (try? container.decode([Line].self, forKey: .lines)) ?? []
+    }
+}
+
 // MARK: - Stop Point Response
 
 struct StopPointResponse: Codable {
@@ -199,4 +213,23 @@ struct Arrival: Identifiable, Codable {
         }
         return stationName
     }
+}
+
+// MARK: - Shared Helpers
+
+func formatUpdatedText(from date: Date, at now: Date) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(date)))
+    if seconds < 10 {
+        return "Just updated"
+    }
+    if seconds < 60 {
+        let bucket = ((seconds / 10) + 1) * 10
+        if bucket >= 60 { return "Updated less than 1m ago" }
+        return "Updated less than \(bucket)s ago"
+    }
+    if seconds < 3600 {
+        let minutes = (seconds / 60) + 1
+        return "Updated less than \(minutes)m ago"
+    }
+    return "Updated over 1h ago"
 }

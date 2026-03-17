@@ -15,6 +15,7 @@ struct LDNConnect_Watch_AppApp: App {
             WindowGroup {
                 ContentView()
                     .environmentObject(locationManager)
+                    .environmentObject(FavouritesManager.shared)
             }
         }
 }

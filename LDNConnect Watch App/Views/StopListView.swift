@@ -18,6 +18,7 @@ struct StopListView: View {
     @State private var showMap = false
     @State private var fetchTask: Task<Void, Never>?
     @State private var lastUpdated: Date?
+    @State private var lastFetchedLocation: Coordinate?
 
     var body: some View {
         Group {
@@ -69,12 +70,13 @@ struct StopListView: View {
             if locationManager.hasPermission {
                 if let location = locationManager.location {
                     scheduleFetch(lat: location.latitude, lon: location.longitude)
+                } else {
+                    locationManager.requestLocation()
                 }
-                locationManager.requestLocation()
             }
         }
         .onChange(of: locationManager.location) { _, newLocation in
-            if let location = newLocation {
+            if let location = newLocation, shouldRefetch(newLocation: location) {
                 scheduleFetch(lat: location.latitude, lon: location.longitude)
             }
         }
@@ -84,13 +86,13 @@ struct StopListView: View {
         List {
             ForEach(stops) { stop in
                 NavigationLink(destination: ArrivalsView(stop: stop, mode: mode)) {
-                    StopRowView(stop: stop)
+                    StopRowView(stop: stop, mode: mode)
                 }
             }
             Group {
                 if let updated = lastUpdated {
-                    TimelineView(.periodic(from: updated, by: 10)) { context in
-                        Text(updatedText(from: updated, at: context.date))
+                    TimelineView(.periodic(from: updated, by: 30)) { context in
+                        Text(formatUpdatedText(from: updated, at: context.date))
                     }
                 }
             }
@@ -197,21 +199,12 @@ struct StopListView: View {
         }
     }
 
-    private func updatedText(from date: Date, at now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
-        if seconds < 10 {
-            return "Just updated"
-        }
-        if seconds < 60 {
-            let bucket = ((seconds / 10) + 1) * 10
-            if bucket >= 60 { return "Updated less than 1m ago" }
-            return "Updated less than \(bucket)s ago"
-        }
-        if seconds < 3600 {
-            let minutes = (seconds / 60) + 1
-            return "Updated less than \(minutes)m ago"
-        }
-        return "Updated over 1h ago"
+    private func shouldRefetch(newLocation: Coordinate) -> Bool {
+        guard let last = lastFetchedLocation else { return true }
+        let latDiff = (newLocation.latitude - last.latitude) * 111_000
+        let lonDiff = (newLocation.longitude - last.longitude) * 111_000 * cos(last.latitude * .pi / 180)
+        let distance = sqrt(latDiff * latDiff + lonDiff * lonDiff)
+        return distance >= 20
     }
 
     private func scheduleFetch(lat: Double, lon: Double) {
@@ -226,6 +219,7 @@ struct StopListView: View {
 
         do {
             stops = try await TFLService.shared.fetchNearbyStops(lat: lat, lon: lon, mode: mode)
+            lastFetchedLocation = Coordinate(CLLocationCoordinate2D(latitude: lat, longitude: lon))
             lastUpdated = Date()
             errorMessage = nil
         } catch {
@@ -248,8 +242,7 @@ struct StopMapView: View {
     @State private var position: MapCameraPosition = .automatic
 
     var body: some View {
-        NavigationStack {
-            Map(position: $position) {
+        Map(position: $position) {
                 // User location
                 if let location = userLocation {
                     Annotation("You", coordinate: CLLocationCoordinate2D(latitude: location.latitude, longitude: location.longitude)) {
@@ -282,7 +275,6 @@ struct StopMapView: View {
             .navigationDestination(item: $selectedStop) { stop in
                 ArrivalsView(stop: stop, mode: mode)
             }
-        }
     }
 }
 

@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct StopSearchView: View {
-    @State private var mode: TransportMode = .train
+    @State private var mode: TransportMode = .bus
     @State private var query = ""
     @State private var stops: [Stop] = []
     @State private var isLoading = false
@@ -77,7 +77,7 @@ struct StopSearchView: View {
                     Button {
                         selectedStop = stop
                     } label: {
-                        StopRowView(stop: stop)
+                        StopRowView(stop: stop, mode: mode)
                     }
                 }
             }

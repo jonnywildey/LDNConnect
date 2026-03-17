@@ -1,0 +1,12 @@
+# Secrets
+LDNConnect Watch App/Secrets.swift
+
+# Xcode
+build/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.xcworkspace/xcuserdata/
+
+# macOS
+.DS_Store

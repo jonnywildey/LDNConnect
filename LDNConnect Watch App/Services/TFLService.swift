@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Network
 
 enum TFLError: LocalizedError {
     case invalidURL
@@ -13,6 +14,8 @@ enum TFLError: LocalizedError {
     case decodingError(Error)
     case noData
     case httpError(Int, String?)
+    case noNetworkConnection
+    case maxRetriesExceeded
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +31,10 @@ enum TFLError: LocalizedError {
             return "No data available for this stop"
         case .httpError(let code, let message):
             return message ?? "Server error (\(code))"
+        case .noNetworkConnection:
+            return "No network connection available"
+        case .maxRetriesExceeded:
+            return "Request failed after multiple attempts"
         }
     }
 }
@@ -42,20 +49,97 @@ class TFLService {
     private let baseURL = "https://api.tfl.gov.uk"
     private let apiKey = "a042b13538154e9181285ab901fa8058"
     private let session: URLSession
+    private let decoder = JSONDecoder()
+    private let monitor = NWPathMonitor()
+    private var isNetworkAvailable: Bool = true
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 5
+        // Optimized timeout settings for watch connectivity
+        config.timeoutIntervalForRequest = 10  // Adjusted to 10s
+        config.timeoutIntervalForResource = 20
+        config.waitsForConnectivity = true  // Wait for network if temporarily unavailable
+        
+        // Enable caching
+        config.urlCache = URLCache(
+            memoryCapacity: 2 * 1024 * 1024,  // 2MB memory cache
+            diskCapacity: 5 * 1024 * 1024,  // 5MB disk cache
+            diskPath: "com.jonnywildey.LDNTransport.cache"
+        )
+        
+        // Optimize for cellular networks
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        
         session = URLSession(configuration: config)
+        
+        // Start monitoring network connectivity
+        startNetworkMonitoring()
     }
 
-    private func fetch(url: URL) async throws -> Data {
-        let (data, response) = try await session.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            let message = try? JSONDecoder().decode(TFLAPIError.self, from: data)
-            throw TFLError.httpError(http.statusCode, message?.message)
+    deinit {
+        monitor.cancel()
+    }
+
+    private func startNetworkMonitoring() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                self?.isNetworkAvailable = path.status == .satisfied
+            }
         }
-        return data
+        monitor.start(queue: .global(qos: .utility))
+    }
+
+    private func checkNetworkConnection() throws {
+        if !isNetworkAvailable {
+            throw TFLError.noNetworkConnection
+        }
+    }
+
+    private func fetch(url: URL, retryCount: Int = 0) async throws -> Data {
+        try checkNetworkConnection()
+
+        let maxRetries = 3
+        let baseDelay: TimeInterval = 0.5
+
+        do {
+            let (data, response) = try await session.data(from: url)
+
+            if let httpResponse = response as? HTTPURLResponse,
+               !(200..<300).contains(httpResponse.statusCode) {
+                let message = try? JSONDecoder().decode(TFLAPIError.self, from: data)
+
+                if (500..<600).contains(httpResponse.statusCode) || httpResponse.statusCode == 429 {
+                    if retryCount < maxRetries {
+                        let delay = baseDelay * pow(2.0, Double(retryCount))
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        return try await fetch(url: url, retryCount: retryCount + 1)
+                    } else {
+                        throw TFLError.maxRetriesExceeded
+                    }
+                }
+
+                throw TFLError.httpError(httpResponse.statusCode, message?.message)
+            }
+
+            return data
+        } catch let error as URLError {
+            // Retry on network-related errors
+            if error.code == .timedOut || error.code == .networkConnectionLost || error.code == .notConnectedToInternet {
+                if retryCount < maxRetries {
+                    let delay = baseDelay * pow(2.0, Double(retryCount))
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    return try await fetch(url: url, retryCount: retryCount + 1)
+                } else {
+                    throw TFLError.maxRetriesExceeded
+                }
+            }
+            throw TFLError.networkError(error)
+        } catch {
+            // For other errors, don't retry
+            throw error
+        }
     }
 
     /// Fetch nearby stops within specified radius for a transport mode
@@ -76,9 +160,9 @@ class TFLService {
         do {
             let data = try await fetch(url: url)
             #if DEBUG
-            print("[TFLService] fetchNearbyStops response: \(String(data: data, encoding: .utf8) ?? "<non-UTF8 data>")")
+            print("[TFLService] fetchNearbyStops response: \(data.count) bytes")
             #endif
-            let response = try JSONDecoder().decode(StopPointResponse.self, from: data)
+            let response = try decoder.decode(StopPointResponse.self, from: data)
             return response.stopPoints.sorted { $0.distance < $1.distance }
         } catch let error as DecodingError {
             throw TFLError.decodingError(error)
@@ -103,9 +187,9 @@ class TFLService {
         do {
             let data = try await fetch(url: url)
             #if DEBUG
-            print("[TFLService] fetchArrivals(\(stopId)) response: \(String(data: data, encoding: .utf8) ?? "<non-UTF8 data>")")
+            print("[TFLService] fetchArrivals(\(stopId)) response: \(data.count) bytes")
             #endif
-            let arrivals = try JSONDecoder().decode([Arrival].self, from: data)
+            let arrivals = try decoder.decode([Arrival].self, from: data)
             return arrivals.sorted { $0.timeToStation < $1.timeToStation }
         } catch let error as DecodingError {
             throw TFLError.decodingError(error)
@@ -125,7 +209,24 @@ class TFLService {
         guard let url = components?.url else { throw TFLError.invalidURL }
         do {
             let data = try await fetch(url: url)
-            return try JSONDecoder().decode(StopDetail.self, from: data)
+            return try decoder.decode(StopDetail.self, from: data)
+        } catch let error as DecodingError {
+            throw TFLError.decodingError(error)
+        } catch let error as TFLError {
+            throw error
+        } catch {
+            throw TFLError.networkError(error)
+        }
+    }
+
+    /// Fetch a single stop by its ID
+    func fetchStop(stopId: String) async throws -> Stop {
+        var components = URLComponents(string: "\(baseURL)/StopPoint/\(stopId)")
+        components?.queryItems = [URLQueryItem(name: "app_key", value: apiKey)]
+        guard let url = components?.url else { throw TFLError.invalidURL }
+        do {
+            let data = try await fetch(url: url)
+            return try decoder.decode(Stop.self, from: data)
         } catch let error as DecodingError {
             throw TFLError.decodingError(error)
         } catch let error as TFLError {
@@ -147,9 +248,9 @@ class TFLService {
         do {
             let data = try await fetch(url: url)
             #if DEBUG
-            print("[TFLService] searchStops(\(query)) response: \(String(data: data, encoding: .utf8) ?? "<non-UTF8 data>")")
+            print("[TFLService] searchStops(\(query)) response: \(data.count) bytes")
             #endif
-            let response = try JSONDecoder().decode(StopSearchResponse.self, from: data)
+            let response = try decoder.decode(StopSearchResponse.self, from: data)
             return response.matches.map { $0.toStop() }
         } catch let error as DecodingError {
             throw TFLError.decodingError(error)
@@ -174,9 +275,9 @@ class TFLService {
         do {
             let data = try await fetch(url: url)
             #if DEBUG
-            print("[TFLService] fetchVehicleArrivals(\(vehicleId)) response: \(String(data: data, encoding: .utf8) ?? "<non-UTF8 data>")")
+            print("[TFLService] fetchVehicleArrivals(\(vehicleId)) response: \(data.count) bytes")
             #endif
-            let arrivals = try JSONDecoder().decode([Arrival].self, from: data)
+            let arrivals = try decoder.decode([Arrival].self, from: data)
             return arrivals.sorted { $0.timeToStation < $1.timeToStation }
         } catch let error as DecodingError {
             throw TFLError.decodingError(error)

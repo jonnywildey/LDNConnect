@@ -11,6 +11,7 @@ struct ArrivalsView: View {
     let stop: Stop
     let mode: TransportMode
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var refreshID = 0
     @State private var arrivals: [Arrival] = []
     @State private var isLoading = true
@@ -45,7 +46,14 @@ struct ArrivalsView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { break }
-                await fetchArrivals()
+                if scenePhase == .active {
+                    await fetchArrivals()
+                }
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                refreshID += 1
             }
         }
     }
@@ -58,8 +66,8 @@ struct ArrivalsView: View {
                 }
             }
             if let updated = lastUpdated {
-                TimelineView(.periodic(from: updated, by: 10)) { context in
-                    Text(updatedText(from: updated, at: context.date))
+                TimelineView(.periodic(from: updated, by: 30)) { context in
+                    Text(formatUpdatedText(from: updated, at: context.date))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -138,23 +146,6 @@ struct ArrivalsView: View {
         isLoading = false
     }
 
-    private func updatedText(from date: Date, at now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
-        if seconds < 10 {
-            return "Just updated"
-        }
-        if seconds < 60 {
-            let bucket = ((seconds / 10) + 1) * 10
-            if bucket >= 60 { return "Updated less than 1m ago" }
-            return "Updated less than \(bucket)s ago"
-        }
-        if seconds < 3600 {
-            let minutes = (seconds / 60) + 1
-            return "Updated less than \(minutes)m ago"
-        }
-        return "Updated over 1h ago"
-    }
-
     // Best-effort: fetch stop detail, then fetch arrivals for all children in parallel.
     // Any individual child failure is silently ignored so partial results still show.
     private func resolveChildArrivals() async -> [Arrival] {
@@ -162,12 +153,30 @@ struct ArrivalsView: View {
               !detail.children.isEmpty else { return [] }
 
         let childArrivals = await withTaskGroup(of: [Arrival].self) { group in
-            for child in detail.children {
+            let children = detail.children
+            let maxConcurrent = 4
+            var index = 0
+
+            while index < min(maxConcurrent, children.count) {
+                let child = children[index]
                 group.addTask {
                     (try? await TFLService.shared.fetchArrivals(stopId: child.naptanId)) ?? []
                 }
+                index += 1
             }
-            return await group.reduce(into: []) { $0 += $1 }
+
+            var results: [Arrival] = []
+            for await batch in group {
+                results += batch
+                if index < children.count {
+                    let child = children[index]
+                    group.addTask {
+                        (try? await TFLService.shared.fetchArrivals(stopId: child.naptanId)) ?? []
+                    }
+                    index += 1
+                }
+            }
+            return results
         }
         return childArrivals.sorted { $0.timeToStation < $1.timeToStation }
     }

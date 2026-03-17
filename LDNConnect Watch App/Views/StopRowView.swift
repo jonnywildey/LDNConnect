@@ -6,9 +6,13 @@
 //
 
 import SwiftUI
+import WatchKit
 
 struct StopRowView: View {
     let stop: Stop
+    var mode: TransportMode = .bus
+    @EnvironmentObject var favouritesManager: FavouritesManager
+    @State private var isTogglingFavourite = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -44,6 +48,35 @@ struct StopRowView: View {
                         .minimumScaleFactor(0.8)
                 }
             }
+
+            Spacer()
+
+            // Favourite button
+            let isStarred = favouritesManager.isFavourite(stopId: stop.id)
+            Button(action: {
+                isTogglingFavourite = true
+                favouritesManager.toggleFavourite(stopId: stop.id, mode: mode)
+                WKInterfaceDevice.current().play(.click)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    isTogglingFavourite = false
+                }
+            }) {
+                ZStack {
+                    if isTogglingFavourite {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                    } else {
+                        Image(systemName: isStarred ? "star.fill" : "star")
+                            .foregroundStyle(isStarred ? .yellow : .gray)
+                    }
+                }
+                .imageScale(.medium)
+                .frame(width: 20, height: 20)
+                .animation(.none, value: isTogglingFavourite)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isStarred ? "Remove from starred" : "Add to starred")
+            .accessibilityHint("Double tap to toggle starred status")
         }
         .padding(.vertical, 2)
     }
