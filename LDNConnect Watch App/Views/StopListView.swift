@@ -209,7 +209,11 @@ struct StopListView: View {
 
     private func scheduleFetch(lat: Double, lon: Double) {
         fetchTask?.cancel()
-        fetchTask = Task { await fetchStops(lat: lat, lon: lon) }
+        fetchTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await fetchStops(lat: lat, lon: lon)
+        }
     }
 
     @MainActor

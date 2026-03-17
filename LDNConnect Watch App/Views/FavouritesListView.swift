@@ -40,12 +40,8 @@ struct FavouritesListView: View {
                     Image(systemName: "star")
                         .font(.system(size: 32))
                         .foregroundStyle(.yellow)
-                    Text("No Starred Stops")
+                    Text("No Starred")
                         .font(.headline)
-                    Text("Tap the star icon on any stop to add it to your starred stops.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
@@ -128,14 +124,9 @@ struct EmptyFavouritesView: View {
                 .foregroundStyle(.yellow)
                 .symbolEffect(.bounce, value: true)
 
-            Text("No Starred Stops")
+            Text("No Starred")
                 .font(.headline)
 
-            Text("Tap the star icon on any stop to add it to your starred stops for quick access.")
-                .font(.caption)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
         }
         .padding()
         .navigationTitle("Starred")

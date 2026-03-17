@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import Network
 
 enum TFLError: LocalizedError {
     case invalidURL
@@ -50,8 +49,6 @@ class TFLService {
     private let apiKey = "a042b13538154e9181285ab901fa8058"
     private let session: URLSession
     private let decoder = JSONDecoder()
-    private let monitor = NWPathMonitor()
-    private var isNetworkAvailable: Bool = true
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -73,33 +70,9 @@ class TFLService {
         config.allowsConstrainedNetworkAccess = true
         
         session = URLSession(configuration: config)
-        
-        // Start monitoring network connectivity
-        startNetworkMonitoring()
-    }
-
-    deinit {
-        monitor.cancel()
-    }
-
-    private func startNetworkMonitoring() {
-        monitor.pathUpdateHandler = { [weak self] path in
-            DispatchQueue.main.async {
-                self?.isNetworkAvailable = path.status == .satisfied
-            }
-        }
-        monitor.start(queue: .global(qos: .utility))
-    }
-
-    private func checkNetworkConnection() throws {
-        if !isNetworkAvailable {
-            throw TFLError.noNetworkConnection
-        }
     }
 
     private func fetch(url: URL, retryCount: Int = 0) async throws -> Data {
-        try checkNetworkConnection()
-
         let maxRetries = 3
         let baseDelay: TimeInterval = 0.5
 
