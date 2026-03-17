@@ -75,6 +75,10 @@ struct Stop: Identifiable, Codable {
         lines.map { $0.name }.joined(separator: ", ")
     }
 
+    var lineIds: [String] {
+        lines.compactMap { $0.id }
+    }
+
     var displayLabel: String? {
         // Prefer stop letter, fall back to towards direction
         if let letter = stopLetter, !letter.isEmpty {
@@ -92,6 +96,7 @@ struct Stop: Identifiable, Codable {
     }
 
     struct Line: Codable {
+        let id: String?
         let name: String
     }
 
@@ -160,7 +165,7 @@ struct StopSearchResult: Codable {
     let towards: String?
 
     func toStop() -> Stop {
-        let lines = modes.map { Stop.Line(name: $0) }
+        let lines = modes.map { Stop.Line(id: nil, name: $0) }
         return Stop(id: id, commonName: name, distance: 0, lat: lat, lon: lon,
                     stopLetter: nil, towards: towards, lines: lines)
     }
@@ -180,18 +185,20 @@ struct Arrival: Identifiable, Codable {
     let stationName: String
     let timeToStation: Int // seconds
     let expectedArrival: String
+    var isDeparture: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, vehicleId, lineName, destinationName, stationName, timeToStation, expectedArrival
+    }
 
     var minutesToArrival: Int {
         max(0, timeToStation / 60)
     }
 
     var formattedTime: String {
+        guard timeToStation >= 0 else { return "" }
         let minutes = minutesToArrival
-        if minutes == 0 {
-            return "Due"
-        } else {
-            return "\(minutes)m"
-        }
+        return minutes == 0 ? "Due" : "\(minutes)m"
     }
 
     var shortLineName: String {
@@ -212,6 +219,87 @@ struct Arrival: Identifiable, Codable {
             return String(stationName.prefix(23)) + "..."
         }
         return stationName
+    }
+}
+
+// MARK: - Route Sequence (stop list for departures)
+
+struct RouteSequence: Decodable {
+    let stopPointSequences: [StopPointSequence]
+
+    struct StopPointSequence: Decodable {
+        let branchId: Int
+        let nextBranchIds: [Int]
+        let prevBranchIds: [Int]
+        let stopPoint: [RouteStop]
+    }
+
+    struct RouteStop: Decodable {
+        let id: String
+        let name: String
+    }
+
+    /// Returns the ordered stop list for the branch matching the given destination,
+    /// walking back through prevBranchIds to include the full route from the trunk.
+    func stopsFor(destination: String) -> [RouteStop]? {
+        let keyword = destination.components(separatedBy: " ").first?.lowercased() ?? destination.lowercased()
+
+        guard let destBranch = stopPointSequences.first(where: { seq in
+            seq.stopPoint.contains { $0.name.lowercased().contains(keyword) }
+        }) else { return nil }
+
+        var result: [RouteStop] = []
+        var visited = Set<Int>()
+        var current: StopPointSequence? = destBranch
+
+        while let branch = current, !visited.contains(branch.branchId) {
+            visited.insert(branch.branchId)
+            // Prepend trunk stops, skip the joining stop if already present
+            let newStops = result.isEmpty ? branch.stopPoint :
+                branch.stopPoint.filter { s in !result.contains { $0.id == s.id } }
+            result = newStops + result
+            current = branch.prevBranchIds.first.flatMap { id in
+                stopPointSequences.first { $0.branchId == id }
+            }
+        }
+
+        return result.isEmpty ? nil : result
+    }
+}
+
+// MARK: - Arrival Departure (terminus/origin stations)
+
+struct ArrivalDeparture: Decodable {
+    let naptanId: String
+    let stationName: String
+    let destinationName: String?
+    let estimatedTimeOfArrival: String?
+    let estimatedTimeOfDeparture: String?
+    let minutesAndSecondsToArrival: String?
+    let minutesAndSecondsToDeparture: String?
+
+    func toArrival(lineId: String) -> Arrival {
+        let isDeparture = !(minutesAndSecondsToDeparture?.isEmpty ?? true)
+        let timeString = isDeparture ? minutesAndSecondsToDeparture : minutesAndSecondsToArrival
+        let estimatedTime = estimatedTimeOfDeparture ?? estimatedTimeOfArrival ?? ""
+        let suffix = isDeparture ? "dep" : "arr"
+        return Arrival(
+            id: "\(naptanId)-\(estimatedTime)-\(suffix)",
+            vehicleId: estimatedTime,
+            lineName: lineId.capitalized,
+            destinationName: destinationName,
+            stationName: stationName,
+            timeToStation: parseMinutesSeconds(timeString),
+            expectedArrival: estimatedTime,
+            isDeparture: isDeparture
+        )
+    }
+
+    private func parseMinutesSeconds(_ time: String?) -> Int {
+        guard let time else { return 0 }
+        let parts = time.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return 0 }
+        return parts[0] * 60 + parts[1]
     }
 }
 

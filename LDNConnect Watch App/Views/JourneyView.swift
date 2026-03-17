@@ -90,8 +90,14 @@ struct JourneyView: View {
         errorMessage = nil
 
         do {
-            let allStops = try await TFLService.shared.fetchVehicleArrivals(vehicleId: arrival.vehicleId)
-            stops = allStops
+            if arrival.isDeparture, let destination = arrival.destinationName {
+                stops = try await TFLService.shared.fetchRouteStops(
+                    lineId: arrival.lineName.lowercased(),
+                    destinationName: destination
+                )
+            } else {
+                stops = try await TFLService.shared.fetchVehicleArrivals(vehicleId: arrival.vehicleId)
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -124,7 +130,7 @@ struct JourneyStopRowView: View {
 
             Text(stop.formattedTime)
                 .font(.system(.caption2, design: .rounded, weight: .medium))
-                .foregroundStyle(stop.minutesToArrival <= 2 ? .green : .primary)
+                .foregroundStyle(stop.timeToStation >= 0 && stop.minutesToArrival <= 2 ? .green : .primary)
         }
         .padding(.vertical, 2)
         .listRowBackground(isCurrentStop ? Color.blue.opacity(0.15) : Color.clear)

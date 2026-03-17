@@ -53,6 +53,13 @@ struct FavouritesListView: View {
                         StopRowView(stop: stop, mode: stopMode)
                     }
                     .listRowBackground(favouritesManager.isFavourite(stopId: stop.id) ? Color.yellow.opacity(0.1) : Color.clear)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            favouritesManager.toggleFavourite(stopId: stop.id)
+                        } label: {
+                            Label("Unstar", systemImage: "star.slash")
+                        }
+                    }
                 }
             }
         }

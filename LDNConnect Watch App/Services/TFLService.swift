@@ -234,6 +234,55 @@ class TFLService {
         }
     }
 
+    /// Fetch arrival + departure predictions (for terminus/origin stations on Overground/Elizabeth line)
+    func fetchArrivalDepartures(stopId: String, lineId: String) async throws -> [Arrival] {
+        var components = URLComponents(string: "\(baseURL)/StopPoint/\(stopId)/ArrivalDepartures")
+        components?.queryItems = [
+            URLQueryItem(name: "app_key", value: apiKey),
+            URLQueryItem(name: "lineIds", value: lineId)
+        ]
+        guard let url = components?.url else { throw TFLError.invalidURL }
+        do {
+            let data = try await fetch(url: url)
+            let items = try decoder.decode([ArrivalDeparture].self, from: data)
+            return items.map { $0.toArrival(lineId: lineId) }
+        } catch let error as DecodingError {
+            throw TFLError.decodingError(error)
+        } catch let error as TFLError {
+            throw error
+        } catch {
+            throw TFLError.networkError(error)
+        }
+    }
+
+    /// Fetch ordered stop list for a line+destination (used for departure journeys)
+    func fetchRouteStops(lineId: String, destinationName: String) async throws -> [Arrival] {
+        for direction in ["outbound", "inbound"] {
+            guard let url = URLComponents(string: "\(baseURL)/Line/\(lineId)/Route/Sequence/\(direction)")
+                .flatMap({ var c = $0; c.queryItems = [URLQueryItem(name: "app_key", value: apiKey)]; return c.url })
+            else { continue }
+
+            guard let data = try? await fetch(url: url),
+                  let route = try? decoder.decode(RouteSequence.self, from: data),
+                  let stops = route.stopsFor(destination: destinationName)
+            else { continue }
+
+            return stops.enumerated().map { index, stop in
+                Arrival(
+                    id: "\(stop.id)-route-\(index)",
+                    vehicleId: stop.id,
+                    lineName: lineId.capitalized,
+                    destinationName: nil,
+                    stationName: stop.name,
+                    timeToStation: -1,
+                    expectedArrival: "",
+                    isDeparture: false
+                )
+            }
+        }
+        return []
+    }
+
     /// Fetch all arrivals for a specific vehicle (shows the journey)
     func fetchVehicleArrivals(vehicleId: String) async throws -> [Arrival] {
         var components = URLComponents(string: "\(baseURL)/Vehicle/\(vehicleId)/Arrivals")

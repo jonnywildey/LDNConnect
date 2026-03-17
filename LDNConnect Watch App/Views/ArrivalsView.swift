@@ -18,6 +18,9 @@ struct ArrivalsView: View {
     @State private var errorMessage: String?
     @State private var lastUpdated: Date?
 
+    private var incomingArrivals: [Arrival] { arrivals.filter { !$0.isDeparture } }
+    private var outgoingDepartures: [Arrival] { arrivals.filter { $0.isDeparture } }
+
     var body: some View {
         Group {
             if isLoading && arrivals.isEmpty {
@@ -59,20 +62,51 @@ struct ArrivalsView: View {
     }
 
     private var arrivalsList: some View {
-        List {
-            ForEach(arrivals) { arrival in
-                NavigationLink(destination: JourneyView(arrival: arrival, mode: mode)) {
-                    ArrivalRowView(arrival: arrival, mode: mode)
+        ScrollViewReader { proxy in
+            List {
+                if outgoingDepartures.isEmpty {
+                    ForEach(incomingArrivals) { arrival in
+                        NavigationLink(destination: JourneyView(arrival: arrival, mode: mode)) {
+                            ArrivalRowView(arrival: arrival, mode: mode)
+                        }
+                    }
+                } else {
+                    if !incomingArrivals.isEmpty {
+                        Section("Arrivals") {
+                            Button {
+                                withAnimation { proxy.scrollTo("departures", anchor: .top) }
+                            } label: {
+                                Label("Jump to Departures", systemImage: "arrow.down")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .listRowBackground(Color.clear)
+
+                            ForEach(incomingArrivals) { arrival in
+                                NavigationLink(destination: JourneyView(arrival: arrival, mode: mode)) {
+                                    ArrivalRowView(arrival: arrival, mode: mode)
+                                }
+                            }
+                        }
+                    }
+                    Section("Departures") {
+                        ForEach(outgoingDepartures) { arrival in
+                            NavigationLink(destination: JourneyView(arrival: arrival, mode: mode)) {
+                                ArrivalRowView(arrival: arrival, mode: mode)
+                            }
+                        }
+                    }
+                    .id("departures")
                 }
-            }
-            if let updated = lastUpdated {
-                TimelineView(.periodic(from: updated, by: 30)) { context in
-                    Text(formatUpdatedText(from: updated, at: context.date))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                if let updated = lastUpdated {
+                    TimelineView(.periodic(from: updated, by: 30)) { context in
+                        Text(formatUpdatedText(from: updated, at: context.date))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .listRowBackground(Color.clear)
                 }
-                .listRowBackground(Color.clear)
             }
         }
     }
@@ -129,10 +163,13 @@ struct ArrivalsView: View {
 
         do {
             let fetched = try await TFLService.shared.fetchArrivals(stopId: stop.id)
-            if fetched.isEmpty {
-                arrivals = await resolveChildArrivals()
+            let hasDepartureLines = stop.lineIds.contains { Self.arrivalDeparturesLineIds.contains($0) }
+
+            if fetched.isEmpty || hasDepartureLines {
+                let resolved = await resolveChildArrivals()
+                arrivals = deduped(fetched + resolved)
             } else {
-                arrivals = fetched
+                arrivals = deduped(fetched)
             }
             lastUpdated = Date()
             errorMessage = nil
@@ -146,38 +183,47 @@ struct ArrivalsView: View {
         isLoading = false
     }
 
-    // Best-effort: fetch stop detail, then fetch arrivals for all children in parallel.
-    // Any individual child failure is silently ignored so partial results still show.
+    // Line IDs that support the ArrivalDepartures endpoint (Overground + Elizabeth line only)
+    private static let arrivalDeparturesLineIds: Set<String> = [
+        "elizabeth",
+        "london-overground", "weaver", "mildmay", "windrush",
+        "lioness", "suffragette", "liberty", "meridian"
+    ]
+
+    // Best-effort: fetch stop detail and resolve arrivals/departures for all children in parallel.
+    // Falls back to querying the stop itself if it has no children (e.g. direct terminus stop).
+    // Any individual request failure is silently ignored so partial results still show.
     private func resolveChildArrivals() async -> [Arrival] {
-        guard let detail = try? await TFLService.shared.fetchStopDetail(stopId: stop.id),
-              !detail.children.isEmpty else { return [] }
+        let detail = try? await TFLService.shared.fetchStopDetail(stopId: stop.id)
+        let stopIds = detail.flatMap { $0.children.isEmpty ? nil : $0.children.map { $0.naptanId } }
+                      ?? [stop.id]
 
-        let childArrivals = await withTaskGroup(of: [Arrival].self) { group in
-            let children = detail.children
-            let maxConcurrent = 4
-            var index = 0
+        let supportedLineIds = stop.lineIds.filter {
+            Self.arrivalDeparturesLineIds.contains($0)
+        }
 
-            while index < min(maxConcurrent, children.count) {
-                let child = children[index]
+        let combined = await withTaskGroup(of: [Arrival].self) { group in
+            for stopId in stopIds {
                 group.addTask {
-                    (try? await TFLService.shared.fetchArrivals(stopId: child.naptanId)) ?? []
+                    (try? await TFLService.shared.fetchArrivals(stopId: stopId)) ?? []
                 }
-                index += 1
-            }
-
-            var results: [Arrival] = []
-            for await batch in group {
-                results += batch
-                if index < children.count {
-                    let child = children[index]
+                for lineId in supportedLineIds {
                     group.addTask {
-                        (try? await TFLService.shared.fetchArrivals(stopId: child.naptanId)) ?? []
+                        (try? await TFLService.shared.fetchArrivalDepartures(stopId: stopId, lineId: lineId)) ?? []
                     }
-                    index += 1
                 }
             }
+            var results: [Arrival] = []
+            for await batch in group { results += batch }
             return results
         }
-        return childArrivals.sorted { $0.timeToStation < $1.timeToStation }
+
+        return deduped(combined)
+    }
+
+    private func deduped(_ arrivals: [Arrival]) -> [Arrival] {
+        var seen = Set<String>()
+        return arrivals.filter { seen.insert($0.id).inserted }
+            .sorted { $0.timeToStation < $1.timeToStation }
     }
 }
