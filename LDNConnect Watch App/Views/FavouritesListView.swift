@@ -50,14 +50,14 @@ struct FavouritesListView: View {
                 ForEach(stops) { stop in
                     let stopMode = favouritesManager.modeForFavourite(stopId: stop.id)
                     NavigationLink(destination: ArrivalsView(stop: stop, mode: stopMode)) {
-                        StopRowView(stop: stop, mode: stopMode)
+                        StopRowView(stop: stop, mode: stopMode, showFavouriteButton: false)
                     }
-                    .listRowBackground(favouritesManager.isFavourite(stopId: stop.id) ? Color.yellow.opacity(0.1) : Color.clear)
+                    .listRowBackground(Color.yellow.opacity(0.1))
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             favouritesManager.toggleFavourite(stopId: stop.id)
                         } label: {
-                            Label("Unstar", systemImage: "star.slash")
+                            Label("Remove", systemImage: "trash")
                         }
                     }
                 }
@@ -70,7 +70,11 @@ struct FavouritesListView: View {
             }
         }
         .onChange(of: favouritesManager.favouriteStopIds) { _, newIds in
-            stops = stops.filter { newIds.contains($0.id) }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) {
+                stops = stops.filter { newIds.contains($0.id) }
+            }
         }
         .refreshable {
             await loadStarred()
@@ -91,28 +95,33 @@ struct FavouritesListView: View {
 
         do {
             let ids = Array(starredIds)
-            stops = try await withThrowingTaskGroup(of: Stop.self) { group in
-                var result: [Stop] = []
+            // Return (fetchedId, Stop) so we can filter by the stored ID,
+            // not the returned naptanId (which TFL may normalize differently).
+            stops = try await withThrowingTaskGroup(of: (String, Stop).self) { group in
+                var result: [(String, Stop)] = []
                 var index = 0
                 let maxConcurrent = 4
 
                 // Seed initial batch
                 while index < min(maxConcurrent, ids.count) {
                     let id = ids[index]
-                    group.addTask { try await TFLService.shared.fetchStop(stopId: id) }
+                    group.addTask { (id, try await TFLService.shared.fetchStop(stopId: id)) }
                     index += 1
                 }
 
                 // As each completes, add the next one
-                for try await stop in group {
-                    result.append(stop)
+                for try await pair in group {
+                    result.append(pair)
                     if index < ids.count {
                         let id = ids[index]
-                        group.addTask { try await TFLService.shared.fetchStop(stopId: id) }
+                        group.addTask { (id, try await TFLService.shared.fetchStop(stopId: id)) }
                         index += 1
                     }
                 }
+                let currentIds = favouritesManager.favouriteStopIds
                 return result
+                    .filter { currentIds.contains($0.0) }
+                    .map { $0.1 }
             }
         } catch {
             errorMessage = error.localizedDescription

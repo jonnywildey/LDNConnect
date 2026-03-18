@@ -11,6 +11,7 @@ import WatchKit
 struct StopRowView: View {
     let stop: Stop
     var mode: TransportMode = .bus
+    var showFavouriteButton: Bool = true
     @EnvironmentObject var favouritesManager: FavouritesManager
     @State private var isTogglingFavourite = false
 
@@ -52,31 +53,33 @@ struct StopRowView: View {
             Spacer()
 
             // Favourite button
-            let isStarred = favouritesManager.isFavourite(stopId: stop.id)
-            Button(action: {
-                isTogglingFavourite = true
-                favouritesManager.toggleFavourite(stopId: stop.id, mode: mode)
-                WKInterfaceDevice.current().play(.click)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    isTogglingFavourite = false
-                }
-            }) {
-                ZStack {
-                    if isTogglingFavourite {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                    } else {
-                        Image(systemName: isStarred ? "star.fill" : "star")
-                            .foregroundStyle(isStarred ? .yellow : .gray)
+            if showFavouriteButton {
+                let isStarred = favouritesManager.isFavourite(stopId: stop.id)
+                Button(action: {
+                    isTogglingFavourite = true
+                    favouritesManager.toggleFavourite(stopId: stop.id, mode: mode)
+                    WKInterfaceDevice.current().play(.click)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        isTogglingFavourite = false
                     }
+                }) {
+                    ZStack {
+                        if isTogglingFavourite {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                        } else {
+                            Image(systemName: isStarred ? "star.fill" : "star")
+                                .foregroundStyle(isStarred ? .yellow : .gray)
+                        }
+                    }
+                    .imageScale(.medium)
+                    .frame(width: 20, height: 20)
+                    .animation(.none, value: isTogglingFavourite)
                 }
-                .imageScale(.medium)
-                .frame(width: 20, height: 20)
-                .animation(.none, value: isTogglingFavourite)
+                .buttonStyle(.plain)
+                .accessibilityLabel(isStarred ? "Remove from starred" : "Add to starred")
+                .accessibilityHint("Double tap to toggle starred status")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isStarred ? "Remove from starred" : "Add to starred")
-            .accessibilityHint("Double tap to toggle starred status")
         }
         .padding(.vertical, 2)
     }
