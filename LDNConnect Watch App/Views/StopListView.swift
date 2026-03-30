@@ -11,6 +11,7 @@ import MapKit
 struct StopListView: View {
     let mode: TransportMode
 
+    @Environment(\.scenePhase) var scenePhase
     @EnvironmentObject var locationManager: LocationManager
     @State private var stops: [Stop] = []
     @State private var isLoading = false
@@ -42,11 +43,8 @@ struct StopListView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    if let location = locationManager.location {
-                        scheduleFetch(lat: location.latitude, lon: location.longitude)
-                    } else {
-                        locationManager.requestLocation()
-                    }
+                    lastFetchedLocation = nil
+                    locationManager.requestLocation()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -80,6 +78,12 @@ struct StopListView: View {
                 scheduleFetch(lat: location.latitude, lon: location.longitude)
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                lastFetchedLocation = nil
+                locationManager.requestLocation()
+            }
+        }
     }
 
     private var stopsList: some View {
@@ -102,9 +106,8 @@ struct StopListView: View {
             .listRowBackground(Color.clear)
         }
         .refreshable {
-            if let location = locationManager.location {
-                await fetchStops(lat: location.latitude, lon: location.longitude)
-            }
+            lastFetchedLocation = nil
+            locationManager.requestLocation()
         }
     }
 
