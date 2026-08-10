@@ -149,13 +149,13 @@ struct StopListView: View {
             Image(systemName: "location.circle")
                 .font(.title)
                 .foregroundStyle(.blue)
-            Text("Location Required")
+            Text("Nearby \(mode.displayName)")
                 .font(.headline)
-            Text("Allow location access to find nearby stops")
+            Text("Your location is used to show \(mode.displayName.lowercased()) closest to you and their live arrivals.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Allow Location") {
+            Button("Continue") {
                 locationManager.requestPermission()
             }
             .buttonStyle(.borderedProminent)
@@ -168,9 +168,9 @@ struct StopListView: View {
             Image(systemName: "location.slash")
                 .font(.title)
                 .foregroundStyle(.red)
-            Text("Location Denied")
+            Text("Location Off")
                 .font(.headline)
-            Text("Enable location in Settings to use this app")
+            Text("Nearby \(mode.displayName.lowercased()) can't be shown without location. You can turn it on in Settings › Privacy & Security › Location Services › LDNConnect.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
