@@ -145,37 +145,44 @@ struct StopListView: View {
     }
 
     private var requestPermissionView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "location.circle")
-                .font(.title)
-                .foregroundStyle(.blue)
-            Text("Nearby \(mode.displayName)")
-                .font(.headline)
-            Text("Your location is used to show \(mode.displayName.lowercased()) closest to you and their live arrivals.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("Continue") {
-                locationManager.requestPermission()
+        ScrollView {
+            VStack(spacing: 8) {
+                Image(systemName: "location.circle")
+                    .font(.title3)
+                    .foregroundStyle(.blue)
+                Text("Nearby \(mode.displayName)")
+                    .font(.headline)
+                Text("Your location is used to show \(mode.displayName.lowercased()) closest to you and their live arrivals.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Continue") {
+                    locationManager.requestPermission()
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
             }
-            .buttonStyle(.borderedProminent)
+            .padding(.horizontal, 4)
         }
-        .padding()
     }
 
     private var permissionDeniedView: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "location.slash")
-                .font(.title)
-                .foregroundStyle(.red)
-            Text("Location Off")
-                .font(.headline)
-            Text("Nearby \(mode.displayName.lowercased()) can't be shown without location. You can turn it on in Settings › Privacy & Security › Location Services › LDNConnect.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        ScrollView {
+            VStack(spacing: 8) {
+                Image(systemName: "location.slash")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                Text("Location Off")
+                    .font(.headline)
+                Text("Nearby \(mode.displayName.lowercased()) can't be shown without location. You can turn it on in Settings › Privacy & Security › Location Services › LDNConnect.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
         }
-        .padding()
     }
 
     private func errorView(message: String) -> some View {
